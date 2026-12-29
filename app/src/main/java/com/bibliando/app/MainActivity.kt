@@ -1,0 +1,579 @@
+package com.bibliando.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val EmeraldPrimary = Color(0xFF0E9F6E)
+private val EmeraldDark = Color(0xFF057A55)
+private val SurfaceSoft = Color(0xFFF3F4F6)
+private val BadgeNavy = Color(0xFF111827)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {
+                BibliandoApp()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BibliandoApp() {
+    val context = LocalContext.current
+    val storage = remember { ReadingStorage(context) }
+
+    var selectedTestament by remember { mutableStateOf(Testament.OLD) }
+    var selectedBook by remember { mutableStateOf<BibleBook?>(null) }
+    var streakDays by remember { mutableIntStateOf(storage.streakDays()) }
+    var totalValidated by remember { mutableIntStateOf(storage.totalValidatedChapters()) }
+    var readToday by remember { mutableStateOf(storage.readToday()) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+
+    val activeBook = selectedBook
+    if (activeBook != null) {
+        ChapterStudyScreen(
+            book = activeBook,
+            storage = storage,
+            onBack = {
+                selectedBook = null
+                streakDays = storage.streakDays()
+                totalValidated = storage.totalValidatedChapters()
+                readToday = storage.readToday()
+                refreshTick++
+            },
+            onValidated = { newStreak, newTotal ->
+                streakDays = newStreak
+                totalValidated = newTotal
+                readToday = true
+                refreshTick++
+            }
+        )
+        return
+    }
+
+    val sections = remember(selectedTestament) {
+        BibleCatalog.sectionsFor(selectedTestament)
+    }
+
+    Scaffold(
+        containerColor = Color.White,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.White,
+                    titleContentColor = BadgeNavy
+                ),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFD1FAE5)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MenuBook,
+                                contentDescription = null,
+                                tint = EmeraldDark
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Bibliando",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            )
+                            Text(
+                                text = "Jornada Bíblica • 66 livros",
+                                fontSize = 12.sp,
+                                color = Color(0xFF4B5563)
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFFFEF3C7),
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = Color(0xFFEA580C),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "$streakDays",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = BadgeNavy
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFFE0E7FF),
+                        modifier = Modifier.padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = "$totalValidated",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color(0xFF1E3A8A),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = EmeraldPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "META DE HOJE",
+                                color = Color(0xFFD1FAE5),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (readToday) "Leitura validada hoje" else "Leia 1 capítulo hoje",
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Toque em um livro da trilha para escolher o capítulo e registrar o que entendeu.",
+                                color = Color(0xFFECFDF5),
+                                fontSize = 13.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = "✨", fontSize = 24.sp)
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceSoft)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Testament.entries.forEach { testament ->
+                        val isSelected = testament == selectedTestament
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) Color.White else Color.Transparent)
+                                .clickable { selectedTestament = testament }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${testament.label} (${testament.totalChapters})",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = if (isSelected) EmeraldDark else Color(0xFF4B5563)
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(sections) { section ->
+                val sectionBooks = remember(selectedTestament, section) {
+                    BibleCatalog.booksFor(selectedTestament, section)
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = EmeraldPrimary),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = "SEÇÃO",
+                                    color = Color(0xFFD1FAE5),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = section,
+                                    color = Color.White,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.22f)
+                            ) {
+                                Text(
+                                    text = "${sectionBooks.size} livros",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    sectionBooks.forEachIndexed { index, book ->
+                        val validatedCount = remember(book.id, refreshTick) {
+                            storage.validatedChaptersForBook(book.id, book.chapters).size
+                        }
+                        val horizontalOffset = when (index % 3) {
+                            0 -> 0.dp
+                            1 -> 36.dp
+                            else -> (-36).dp
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = horizontalOffset)
+                                    .clickable { selectedBook = book }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(84.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                        .border(
+                                            width = 3.dp,
+                                            color = if (validatedCount > 0) EmeraldPrimary else Color(0xFFE5E7EB),
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(text = book.iconEmoji, fontSize = 34.sp)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (validatedCount == book.chapters) EmeraldDark else BadgeNavy,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .offset(x = 8.dp, y = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "$validatedCount/${book.chapters}",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = book.name,
+                                modifier = Modifier.offset(x = horizontalOffset),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = BadgeNavy,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChapterStudyScreen(
+    book: BibleBook,
+    storage: ReadingStorage,
+    onBack: () -> Unit,
+    onValidated: (Int, Int) -> Unit
+) {
+    var selectedChapter by remember(book.id) { mutableIntStateOf(1) }
+    var reflectionText by remember(book.id, selectedChapter) {
+        mutableStateOf(storage.getReflection(book.id, selectedChapter))
+    }
+    var statusMessage by remember(book.id, selectedChapter) {
+        val alreadyDone = storage.isChapterValidated(book.id, selectedChapter)
+        mutableStateOf(if (alreadyDone) "Capítulo já validado anteriormente." else "")
+    }
+    var validatedSet by remember(book.id) {
+        mutableStateOf(storage.validatedChaptersForBook(book.id, book.chapters))
+    }
+
+    Scaffold(
+        containerColor = Color.White,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = EmeraldPrimary,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
+                    }
+                },
+                title = {
+                    Column {
+                        Text(book.name, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(
+                            "${book.section} • ${validatedSet.size}/${book.chapters} capítulos",
+                            fontSize = 12.sp,
+                            color = Color(0xFFD1FAE5)
+                        )
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Escolha o capítulo",
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                color = BadgeNavy
+            )
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items((1..book.chapters).toList()) { chapter ->
+                    val isSelected = chapter == selectedChapter
+                    val isDone = validatedSet.contains(chapter)
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            selectedChapter = chapter
+                            reflectionText = storage.getReflection(book.id, chapter)
+                            statusMessage = if (storage.isChapterValidated(book.id, chapter)) {
+                                "Capítulo já validado anteriormente."
+                            } else {
+                                ""
+                            }
+                        },
+                        label = {
+                            Text(if (isDone) "Cap. $chapter ✓" else "Cap. $chapter")
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldPrimary,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = SurfaceSoft),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Versículos correlatos sugeridos",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = EmeraldDark
+                    )
+                    book.relatedVerses.forEach { verse ->
+                        Text(
+                            text = "• $verse",
+                            fontSize = 13.sp,
+                            color = BadgeNavy
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "O que você entendeu de ${book.name} $selectedChapter?",
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                color = BadgeNavy
+            )
+
+            OutlinedTextField(
+                value = reflectionText,
+                onValueChange = { reflectionText = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(170.dp),
+                placeholder = {
+                    Text("Escreva aqui a ideia principal, aplicação ou resumo do capítulo...")
+                },
+                shape = RoundedCornerShape(14.dp)
+            )
+
+            if (statusMessage.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = EmeraldDark,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = statusMessage,
+                        color = EmeraldDark,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    val trimmed = reflectionText.trim()
+                    if (trimmed.isEmpty()) {
+                        statusMessage = "Escreva o que você entendeu antes de validar a leitura."
+                    } else {
+                        val newStreak = storage.validateChapter(book.id, selectedChapter, trimmed)
+                        validatedSet = storage.validatedChaptersForBook(book.id, book.chapters)
+                        val newTotal = storage.totalValidatedChapters()
+                        statusMessage = "Leitura validada! Constância atual: $newStreak dia(s)."
+                        onValidated(newStreak, newTotal)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+            ) {
+                Text(
+                    text = "Validar leitura do capítulo $selectedChapter",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+            }
+        }
+    }
+}
