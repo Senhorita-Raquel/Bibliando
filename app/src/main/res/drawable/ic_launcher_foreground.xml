@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:insetLeft="40dp"
-    android:insetTop="40dp"
-    android:insetRight="40dp"
-    android:insetBottom="40dp">
-    <bitmap
-        android:gravity="center"
-        android:src="@drawable/ic_book_photo" />
-</inset>
+<scale xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_book_photo"
+    android:level="5500"
+    android:scaleGravity="center"
+    android:scaleHeight="100%"
+    android:scaleWidth="100%" />
