@@ -1,4 +1,4 @@
-package com.bibliando
+package com.bibliando.app
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
+import com.bibliando.app.R
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
