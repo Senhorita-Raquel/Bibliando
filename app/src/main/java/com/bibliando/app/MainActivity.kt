@@ -1,5 +1,6 @@
 package com.bibliando.app
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.LocalDate
 
 private val EmeraldPrimary = Color(0xFF0E9F6E)
 private val EmeraldDark = Color(0xFF057A55)
@@ -77,6 +79,22 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private fun registrarLeituraHojeEAtualizarWidget(context: Context) {
+    val prefs = context.getSharedPreferences("bibliando_readings_prefs", Context.MODE_PRIVATE)
+    val todayEpochStr = LocalDate.now().toEpochDay().toString()
+
+    val currentDays = prefs.getStringSet("read_days", emptySet())
+        ?.toMutableSet()
+        ?: mutableSetOf()
+    currentDays.add(todayEpochStr)
+
+    prefs.edit()
+        .putStringSet("read_days", currentDays)
+        .apply()
+
+    StreakWidgetProvider.refreshAll(context)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -405,6 +423,7 @@ private fun ChapterStudyScreen(
     onBack: () -> Unit,
     onValidated: (Int, Int) -> Unit
 ) {
+    val context = LocalContext.current
     var selectedChapter by remember(book.id) { mutableIntStateOf(1) }
     var reflectionText by remember(book.id, selectedChapter) {
         mutableStateOf(storage.getReflection(book.id, selectedChapter))
@@ -558,6 +577,7 @@ private fun ChapterStudyScreen(
                         val newStreak = storage.validateChapter(book.id, selectedChapter, trimmed)
                         validatedSet = storage.validatedChaptersForBook(book.id, book.chapters)
                         val newTotal = storage.totalValidatedChapters()
+                        registrarLeituraHojeEAtualizarWidget(context)
                         statusMessage = "Leitura validada! Constância atual: $newStreak dia(s)."
                         onValidated(newStreak, newTotal)
                     }
