@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import java.util.Calendar
+import java.util.Locale
 
 object ReminderScheduler {
     private const val PREFS_NAME = "bibliando_reminder_prefs"
@@ -20,7 +21,7 @@ object ReminderScheduler {
     private const val KEY_HOUR = "reminder_hour"
     private const val KEY_MINUTE = "reminder_minute"
 
-    const val CHANNEL_ID = "bibliando_daily_reminder"
+    const val CHANNEL_ID = "bibliando_daily_reminder_v2"
     private const val NOTIFICATION_ID = 1042
     private const val REQUEST_CODE_ALARM = 2042
 
@@ -37,16 +38,17 @@ object ReminderScheduler {
             .getInt(KEY_MINUTE, 0)
 
     fun formatTime(hour: Int, minute: Int): String =
-        String.format("%02d:%02d", hour, minute)
+        String.format(Locale.getDefault(), "%02d:%02d", hour, minute)
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Lembrete diário de leitura",
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Lembra de validar a leitura bíblica do dia no Bibliando."
+                enableVibration(true)
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
@@ -72,7 +74,7 @@ object ReminderScheduler {
             set(Calendar.MINUTE, minute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-            if (before(now) || timeInMillis == now.timeInMillis) {
+            if (!after(now)) {
                 add(Calendar.DAY_OF_YEAR, 1)
             }
         }
@@ -80,11 +82,25 @@ object ReminderScheduler {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pendingIntent = alarmPendingIntent(context)
 
-        alarmManager.setAndAllowWhileIdle(
-            AlarmManager.RTC_WAKEUP,
-            target.timeInMillis,
-            pendingIntent
-        )
+        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+
+        if (canExact) {
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                target.timeInMillis,
+                pendingIntent
+            )
+        } else {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                target.timeInMillis,
+                pendingIntent
+            )
+        }
     }
 
     fun cancel(context: Context) {
@@ -134,6 +150,7 @@ object ReminderScheduler {
             .setContentTitle("Hora do Bibliando")
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
             .build()
