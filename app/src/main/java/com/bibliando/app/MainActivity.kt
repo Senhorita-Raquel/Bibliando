@@ -1,9 +1,15 @@
 package com.bibliando.app
 
+import android.Manifest
+import android.app.TimePickerDialog
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,7 +51,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -63,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import java.time.LocalDate
 
 private val EmeraldPrimary = Color(0xFF0E9F6E)
@@ -109,6 +119,37 @@ fun BibliandoApp() {
     var totalValidated by remember { mutableIntStateOf(storage.totalValidatedChapters()) }
     var readToday by remember { mutableStateOf(storage.readToday()) }
     var refreshTick by remember { mutableIntStateOf(0) }
+
+    var reminderEnabled by remember { mutableStateOf(ReminderScheduler.isEnabled(context)) }
+    var reminderHour by remember { mutableIntStateOf(ReminderScheduler.getHour(context)) }
+    var reminderMinute by remember { mutableIntStateOf(ReminderScheduler.getMinute(context)) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            reminderEnabled = true
+            ReminderScheduler.schedule(context, reminderHour, reminderMinute, enabled = true)
+        } else {
+            reminderEnabled = false
+            ReminderScheduler.cancel(context)
+        }
+    }
+
+    fun ativarLembreteComPermissao() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        reminderEnabled = true
+        ReminderScheduler.schedule(context, reminderHour, reminderMinute, enabled = true)
+    }
 
     val activeBook = selectedBook
     if (activeBook != null) {
@@ -265,6 +306,85 @@ fun BibliandoApp() {
                         ) {
                             Text(text = "✨", fontSize = 24.sp)
                         }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceSoft),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Lembrete diário",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = BadgeNavy
+                            )
+                            Text(
+                                text = if (reminderEnabled) {
+                                    "Ativo às ${ReminderScheduler.formatTime(reminderHour, reminderMinute)}"
+                                } else {
+                                    "Desativado • padrão ${ReminderScheduler.formatTime(reminderHour, reminderMinute)}"
+                                },
+                                fontSize = 13.sp,
+                                color = Color(0xFF4B5563)
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                TimePickerDialog(
+                                    context,
+                                    { _, hourOfDay, minute ->
+                                        reminderHour = hourOfDay
+                                        reminderMinute = minute
+                                        if (reminderEnabled) {
+                                            ativarLembreteComPermissao()
+                                        } else {
+                                            ReminderScheduler.schedule(
+                                                context,
+                                                hourOfDay,
+                                                minute,
+                                                enabled = false
+                                            )
+                                        }
+                                    },
+                                    reminderHour,
+                                    reminderMinute,
+                                    true
+                                ).show()
+                            }
+                        ) {
+                            Text(
+                                text = "Hora",
+                                color = EmeraldDark,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Switch(
+                            checked = reminderEnabled,
+                            onCheckedChange = { checked ->
+                                if (checked) {
+                                    ativarLembreteComPermissao()
+                                } else {
+                                    reminderEnabled = false
+                                    ReminderScheduler.cancel(context)
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = EmeraldPrimary
+                            )
+                        )
                     }
                 }
             }
@@ -515,85 +635,4 @@ private fun ChapterStudyScreen(
                 ) {
                     Text(
                         text = "Versículos correlatos sugeridos",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = EmeraldDark
-                    )
-                    book.relatedVerses.forEach { verse ->
-                        Text(
-                            text = "• $verse",
-                            fontSize = 13.sp,
-                            color = BadgeNavy
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = "O que você entendeu de ${book.name} $selectedChapter?",
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                color = BadgeNavy
-            )
-
-            OutlinedTextField(
-                value = reflectionText,
-                onValueChange = { reflectionText = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(170.dp),
-                placeholder = {
-                    Text("Escreva aqui a ideia principal, aplicação ou resumo do capítulo...")
-                },
-                shape = RoundedCornerShape(14.dp)
-            )
-
-            if (statusMessage.isNotBlank()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = EmeraldDark,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = statusMessage,
-                        color = EmeraldDark,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            Button(
-                onClick = {
-                    val trimmed = reflectionText.trim()
-                    if (trimmed.isEmpty()) {
-                        statusMessage = "Escreva o que você entendeu antes de validar a leitura."
-                    } else {
-                        val newStreak = storage.validateChapter(book.id, selectedChapter, trimmed)
-                        validatedSet = storage.validatedChaptersForBook(book.id, book.chapters)
-                        val newTotal = storage.totalValidatedChapters()
-                        registrarLeituraHojeEAtualizarWidget(context)
-                        statusMessage = "Leitura validada! Constância atual: $newStreak dia(s)."
-                        onValidated(newStreak, newTotal)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-            ) {
-                Text(
-                    text = "Validar leitura do capítulo $selectedChapter",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
-            }
-        }
-    }
-}
+                        fontWeight = Font
