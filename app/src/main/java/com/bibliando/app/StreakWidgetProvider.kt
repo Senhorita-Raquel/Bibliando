@@ -7,8 +7,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
-import com.bibliando.app.R
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -28,6 +29,8 @@ class StreakWidgetProvider : AppWidgetProvider() {
         private const val PREFS_NAME = "bibliando_readings_prefs"
         private const val KEY_READ_DAYS = "read_days"
         private const val KEY_STREAK_COUNT = "streak_count"
+        private const val KEY_LAST_READ_EPOCH = "last_read_epoch_day"
+        private const val KEY_TOTAL_CHAPTERS = "total_chapters"
 
         private val labelIds = intArrayOf(
             R.id.day_label_0, R.id.day_label_1, R.id.day_label_2,
@@ -38,6 +41,52 @@ class StreakWidgetProvider : AppWidgetProvider() {
             R.id.day_check_0, R.id.day_check_1, R.id.day_check_2,
             R.id.day_check_3, R.id.day_check_4, R.id.day_check_5, R.id.day_check_6
         )
+
+        fun recordReading(context: Context, epochDay: Long, totalChapters: Int) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val days = prefs.getStringSet(KEY_READ_DAYS, emptySet())
+                ?.mapNotNull { it.toLongOrNull() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+
+            days.add(epochDay)
+            val streak = calculateStreak(days, LocalDate.now().toEpochDay())
+
+            prefs.edit()
+                .putStringSet(KEY_READ_DAYS, days.map { it.toString() }.toSet())
+                .putLong(KEY_LAST_READ_EPOCH, epochDay)
+                .putInt(KEY_STREAK_COUNT, streak)
+                .putInt(KEY_TOTAL_CHAPTERS, totalChapters)
+                .apply()
+
+            refreshAll(context)
+        }
+
+        fun getStreakDays(context: Context): Int {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val days = prefs.getStringSet(KEY_READ_DAYS, emptySet())
+                ?.mapNotNull { it.toLongOrNull() }
+                ?.toSet()
+                ?: emptySet()
+
+            val todayEpoch = LocalDate.now().toEpochDay()
+            return if (days.isNotEmpty()) {
+                calculateStreak(days, todayEpoch)
+            } else {
+                prefs.getInt(KEY_STREAK_COUNT, 0)
+            }
+        }
+
+        fun getLastReadEpochDay(context: Context): Long {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val saved = prefs.getLong(KEY_LAST_READ_EPOCH, Long.MIN_VALUE)
+            if (saved != Long.MIN_VALUE) return saved
+
+            val days = prefs.getStringSet(KEY_READ_DAYS, emptySet())
+                ?.mapNotNull { it.toLongOrNull() }
+                ?: emptyList()
+            return days.maxOrNull() ?: Long.MIN_VALUE
+        }
 
         fun updateWidget(
             context: Context,
@@ -50,12 +99,12 @@ class StreakWidgetProvider : AppWidgetProvider() {
                 ?.toSet()
                 ?: emptySet()
 
-            val today = LocalDate.now()
+            val zone = ZoneId.systemDefault()
+            val today = Instant.now().atZone(zone).toLocalDate()
             val todayEpoch = today.toEpochDay()
 
-            val computedStreak = calculateStreak(savedDays, todayEpoch)
             val streakCount = if (savedDays.isNotEmpty()) {
-                computedStreak
+                calculateStreak(savedDays, todayEpoch)
             } else {
                 prefs.getInt(KEY_STREAK_COUNT, 0)
             }
@@ -69,9 +118,10 @@ class StreakWidgetProvider : AppWidgetProvider() {
 
             val ptLocale = Locale("pt", "BR")
             for (i in 0 until 7) {
-                val offset = (6 - i).toLong()
-                val date = today.minusDays(offset)
-                val initial = date.dayOfWeek.getDisplayName(TextStyle.NARROW, ptLocale).uppercase(ptLocale)
+                val date = today.minusDays((6 - i).toLong())
+                val initial = date.dayOfWeek
+                    .getDisplayName(TextStyle.NARROW, ptLocale)
+                    .uppercase(ptLocale)
                 val done = savedDays.contains(date.toEpochDay())
 
                 views.setTextViewText(labelIds[i], initial)
@@ -110,7 +160,9 @@ class StreakWidgetProvider : AppWidgetProvider() {
             val component = ComponentName(context, StreakWidgetProvider::class.java)
             val ids = manager.getAppWidgetIds(component)
             if (ids.isNotEmpty()) {
-                onUpdate(context, manager, ids)
+                for (id in ids) {
+                    updateWidget(context, manager, id)
+                }
             }
         }
     }
