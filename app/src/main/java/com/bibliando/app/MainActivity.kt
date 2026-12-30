@@ -136,7 +136,7 @@ fun BibliandoApp() {
         }
     }
 
-    fun ativarLembreteComPermissao() {
+    val requestOrScheduleReminder: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -144,11 +144,14 @@ fun BibliandoApp() {
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                return
+            } else {
+                reminderEnabled = true
+                ReminderScheduler.schedule(context, reminderHour, reminderMinute, enabled = true)
             }
+        } else {
+            reminderEnabled = true
+            ReminderScheduler.schedule(context, reminderHour, reminderMinute, enabled = true)
         }
-        reminderEnabled = true
-        ReminderScheduler.schedule(context, reminderHour, reminderMinute, enabled = true)
     }
 
     val activeBook = selectedBook
@@ -348,7 +351,7 @@ fun BibliandoApp() {
                                         reminderHour = hourOfDay
                                         reminderMinute = minute
                                         if (reminderEnabled) {
-                                            ativarLembreteComPermissao()
+                                            requestOrScheduleReminder()
                                         } else {
                                             ReminderScheduler.schedule(
                                                 context,
@@ -374,7 +377,7 @@ fun BibliandoApp() {
                             checked = reminderEnabled,
                             onCheckedChange = { checked ->
                                 if (checked) {
-                                    ativarLembreteComPermissao()
+                                    requestOrScheduleReminder()
                                 } else {
                                     reminderEnabled = false
                                     ReminderScheduler.cancel(context)
@@ -635,4 +638,85 @@ private fun ChapterStudyScreen(
                 ) {
                     Text(
                         text = "Versículos correlatos sugeridos",
-                        fontWeight = Font
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = EmeraldDark
+                    )
+                    book.relatedVerses.forEach { verse ->
+                        Text(
+                            text = "• $verse",
+                            fontSize = 13.sp,
+                            color = BadgeNavy
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "O que você entendeu de ${book.name} $selectedChapter?",
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                color = BadgeNavy
+            )
+
+            OutlinedTextField(
+                value = reflectionText,
+                onValueChange = { reflectionText = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(170.dp),
+                placeholder = {
+                    Text("Escreva aqui a ideia principal, aplicação ou resumo do capítulo...")
+                },
+                shape = RoundedCornerShape(14.dp)
+            )
+
+            if (statusMessage.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = EmeraldDark,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = statusMessage,
+                        color = EmeraldDark,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    val trimmed = reflectionText.trim()
+                    if (trimmed.isEmpty()) {
+                        statusMessage = "Escreva o que você entendeu antes de validar a leitura."
+                    } else {
+                        val newStreak = storage.validateChapter(book.id, selectedChapter, trimmed)
+                        validatedSet = storage.validatedChaptersForBook(book.id, book.chapters)
+                        val newTotal = storage.totalValidatedChapters()
+                        registrarLeituraHojeEAtualizarWidget(context)
+                        statusMessage = "Leitura validada! Constância atual: $newStreak dia(s)."
+                        onValidated(newStreak, newTotal)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+            ) {
+                Text(
+                    text = "Validar leitura do capítulo $selectedChapter",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+            }
+        }
+    }
+}
