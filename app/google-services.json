@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1040648704960",
+    "project_id": "bibliando-fb7f7",
+    "storage_bucket": "bibliando-fb7f7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1040648704960:android:2bcf4b26071be14eecae25",
+        "android_client_info": {
+          "package_name": "com.bibliando.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC2RH7J41pgGecAUvirDK-G_Rb1w6JjEOY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
