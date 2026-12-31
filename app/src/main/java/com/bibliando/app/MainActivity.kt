@@ -74,11 +74,50 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import java.time.LocalDate
+import kotlin.math.abs
 
 private val EmeraldPrimary = Color(0xFF0E9F6E)
 private val EmeraldDark = Color(0xFF057A55)
 private val SurfaceSoft = Color(0xFFF3F4F6)
 private val BadgeNavy = Color(0xFF111827)
+
+private data class SectionTheme(
+    val primary: Color,
+    val dark: Color,
+    val badgeText: Color
+)
+
+private val SectionPalette = listOf(
+    SectionTheme(Color(0xFF0E9F6E), Color(0xFF057A55), Color(0xFFD1FAE5)), // Esmeralda
+    SectionTheme(Color(0xFFD97706), Color(0xFFB45309), Color(0xFFFEF3C7)), // Âmbar / Históricos
+    SectionTheme(Color(0xFF2563EB), Color(0xFF1D4ED8), Color(0xFFDBEAFE)), // Azul royal
+    SectionTheme(Color(0xFF7C3AED), Color(0xFF6D28D9), Color(0xFFEDE9FE)), // Roxo / Poéticos
+    SectionTheme(Color(0xFFDC2626), Color(0xFFB91C1C), Color(0xFFFEE2E2)), // Carmesim / Profetas
+    SectionTheme(Color(0xFF0D9488), Color(0xFF0F766E), Color(0xFFCCFBF1)), // Turquesa / Evangelhos
+    SectionTheme(Color(0xFFDB2777), Color(0xFFBE185D), Color(0xFFFCE7F3)), // Rosa / Cartas
+    SectionTheme(Color(0xFF4F46E5), Color(0xFF4338CA), Color(0xFFE0E7FF))  // Índigo
+)
+
+private fun sectionThemeFor(section: String, fallbackIndex: Int = 0): SectionTheme {
+    val key = section.lowercase()
+    return when {
+        "pentateuco" in key || "lei" in key -> SectionPalette[0]
+        "históric" in key || "historic" in key -> SectionPalette[1]
+        "poétic" in key || "poetic" in key || "sabedoria" in key -> SectionPalette[3]
+        "profet" in key -> SectionPalette[4]
+        "evangelh" in key || "atos" in key -> SectionPalette[5]
+        "cartas" in key || "epístol" in key || "epistol" in key -> SectionPalette[6]
+        "apocalipse" in key || "revelaç" in key -> SectionPalette[7]
+        else -> {
+            val idx = if (fallbackIndex >= 0) {
+                fallbackIndex % SectionPalette.size
+            } else {
+                abs(section.hashCode()) % SectionPalette.size
+            }
+            SectionPalette[idx]
+        }
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -345,6 +384,26 @@ fun BibliandoApp() {
                         }
                         TextButton(
                             onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    ReminderScheduler.showNotification(context)
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = "Testar",
+                                color = BadgeNavy,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        TextButton(
+                            onClick = {
                                 TimePickerDialog(
                                     context,
                                     { _, hourOfDay, minute ->
@@ -423,7 +482,10 @@ fun BibliandoApp() {
                 }
             }
 
-            items(sections) { section ->
+            items(sections.mapIndexed { idx, s -> idx to s }) { (sectionIndex, section) ->
+                val sectionTheme = remember(section, sectionIndex) {
+                    sectionThemeFor(section, sectionIndex)
+                }
                 val sectionBooks = remember(selectedTestament, section) {
                     BibleCatalog.booksFor(selectedTestament, section)
                 }
@@ -431,7 +493,7 @@ fun BibliandoApp() {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Card(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = EmeraldPrimary),
+                        colors = CardDefaults.cardColors(containerColor = sectionTheme.primary),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -444,7 +506,7 @@ fun BibliandoApp() {
                             Column {
                                 Text(
                                     text = "SEÇÃO",
-                                    color = Color(0xFFD1FAE5),
+                                    color = sectionTheme.badgeText,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -498,7 +560,7 @@ fun BibliandoApp() {
                                         .background(Color.White)
                                         .border(
                                             width = 3.dp,
-                                            color = if (validatedCount > 0) EmeraldPrimary else Color(0xFFE5E7EB),
+                                            color = if (validatedCount > 0) sectionTheme.primary else Color(0xFFE5E7EB),
                                             shape = CircleShape
                                         ),
                                     contentAlignment = Alignment.Center
@@ -507,7 +569,7 @@ fun BibliandoApp() {
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (validatedCount == book.chapters) EmeraldDark else BadgeNavy,
+                                    color = if (validatedCount == book.chapters) sectionTheme.dark else BadgeNavy,
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .offset(x = 8.dp, y = 2.dp)
