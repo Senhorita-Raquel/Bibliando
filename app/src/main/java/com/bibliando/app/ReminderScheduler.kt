@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -22,7 +24,7 @@ object ReminderScheduler {
     private const val KEY_HOUR = "reminder_hour"
     private const val KEY_MINUTE = "reminder_minute"
 
-    const val CHANNEL_ID = "bibliando_daily_reminder_v2"
+    const val CHANNEL_ID = "bibliando_daily_reminder_v4"
     private const val NOTIFICATION_ID = 1042
     private const val REQUEST_CODE_ALARM = 2042
 
@@ -41,8 +43,28 @@ object ReminderScheduler {
     fun formatTime(hour: Int, minute: Int): String =
         String.format(Locale.getDefault(), "%02d:%02d", hour, minute)
 
+    private fun customSoundUri(context: Context): Uri =
+        Uri.parse("android.resource://${context.packageName}/${R.raw.som_lembrete}")
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+            // Remove canais antigos caso tenham ficado presos com som padrão
+            listOf(
+                "bibliando_daily_reminder",
+                "bibliando_daily_reminder_v2",
+                "bibliando_daily_reminder_v3"
+            ).forEach { oldId ->
+                runCatching { manager.deleteNotificationChannel(oldId) }
+            }
+
+            val soundUri = customSoundUri(context)
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Lembrete diário de leitura",
@@ -50,8 +72,8 @@ object ReminderScheduler {
             ).apply {
                 description = "Lembra de validar a leitura bíblica do dia no Bibliando."
                 enableVibration(true)
+                setSound(soundUri, audioAttributes)
             }
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
         }
     }
@@ -147,6 +169,7 @@ object ReminderScheduler {
         }
 
         val largeIcon = BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
+        val soundUri = customSoundUri(context)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_bibliando)
@@ -156,6 +179,7 @@ object ReminderScheduler {
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setSound(soundUri)
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
             .build()
