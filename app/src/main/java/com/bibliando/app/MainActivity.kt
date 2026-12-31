@@ -669,26 +669,6 @@ fun BibliandoApp() {
                             }
                             TextButton(
                                 onClick = {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.POST_NOTIFICATIONS
-                                        ) != PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        ReminderScheduler.showNotification(context)
-                                    }
-                                }
-                            ) {
-                                Text(
-                                    text = "Testar",
-                                    color = BadgeNavy,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            TextButton(
-                                onClick = {
                                     TimePickerDialog(
                                         context,
                                         { _, hourOfDay, minute ->
@@ -712,7 +692,7 @@ fun BibliandoApp() {
                                 }
                             ) {
                                 Text(
-                                    text = "Hora",
+                                    text = "Definir hora",
                                     color = EmeraldDark,
                                     fontWeight = FontWeight.SemiBold
                                 )
