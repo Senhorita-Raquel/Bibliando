@@ -2,6 +2,8 @@ package com.bibliando.app
 
 import android.Manifest
 import android.app.TimePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -45,10 +47,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
@@ -76,10 +82,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -107,7 +116,8 @@ private val BadgeNavy = Color(0xFF111827)
 
 private enum class MainTab {
     TRAIL,
-    REFLECTIONS
+    REFLECTIONS,
+    FRIENDS
 }
 
 private data class SavedReflection(
@@ -155,7 +165,7 @@ private fun sectionThemeFor(section: String, fallbackIndex: Int = 0): SectionThe
 }
 
 private fun shareReflection(context: Context, bookName: String, chapter: Int, text: String) {
-    val title = "$bookName $chapter"
+    val title = "$bookName$chapter"
     val fullText = "$title\n\n$text"
     val sendIntent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
@@ -327,7 +337,7 @@ private fun shareProgressImage(context: Context, streakDays: Int, totalChapters:
         putExtra(Intent.EXTRA_STREAM, uri)
         putExtra(
             Intent.EXTRA_TEXT,
-            "Meu progresso no Bibliando: $streakDays $streakLabel e $totalChapters $chapterLabel!"
+            "Meu progresso no Bibliando: $streakDays$streakLabel e $totalChapters$chapterLabel!"
         )
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
@@ -366,6 +376,8 @@ private fun registrarLeituraHojeEAtualizarWidget(context: Context) {
 fun BibliandoApp() {
     val context = LocalContext.current
     val storage = remember { ReadingStorage(context) }
+    val friendsRepo = remember { FriendsRepository(context) }
+    val scope = rememberCoroutineScope()
 
     var activeTab by remember { mutableStateOf(MainTab.TRAIL) }
     var selectedTestament by remember { mutableStateOf(Testament.OLD) }
@@ -413,6 +425,15 @@ fun BibliandoApp() {
                 readToday = storage.readToday()
                 refreshTick++
                 backupFeedback = "$count reflexão(ões) importada(s) com sucesso!"
+                scope.launch {
+                    runCatching {
+                        friendsRepo.publishMySummary(
+                            streakDays = streakDays,
+                            totalChapters = totalValidated,
+                            lastReadEpochDay = LocalDate.now().toEpochDay()
+                        )
+                    }
+                }
             }.onFailure {
                 backupFeedback = "Arquivo de backup inválido."
             }
@@ -466,6 +487,15 @@ fun BibliandoApp() {
                 totalValidated = newTotal
                 readToday = true
                 refreshTick++
+                scope.launch {
+                    runCatching {
+                        friendsRepo.publishMySummary(
+                            streakDays = newStreak,
+                            totalChapters = newTotal,
+                            lastReadEpochDay = LocalDate.now().toEpochDay()
+                        )
+                    }
+                }
             }
         )
         return
@@ -497,7 +527,7 @@ fun BibliandoApp() {
                         color = theme.primary
                     )
                     Text(
-                        text = "${item.book.name} ${item.chapter}",
+                        text = "${item.book.name}${item.chapter}",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = BadgeNavy
@@ -579,10 +609,10 @@ fun BibliandoApp() {
                                 fontSize = 18.sp
                             )
                             Text(
-                                text = if (activeTab == MainTab.TRAIL) {
-                                    "Jornada Bíblica • 66 livros"
-                                } else {
-                                    "Minhas Reflexões"
+                                text = when (activeTab) {
+                                    MainTab.TRAIL -> "Jornada Bíblica • 66 livros"
+                                    MainTab.REFLECTIONS -> "Minhas Reflexões"
+                                    MainTab.FRIENDS -> "Amigos • Prestação de contas"
                                 },
                                 fontSize = 12.sp,
                                 color = Color(0xFF4B5563)
@@ -658,504 +688,778 @@ fun BibliandoApp() {
                         indicatorColor = Color(0xFFD1FAE5)
                     )
                 )
+                NavigationBarItem(
+                    selected = activeTab == MainTab.FRIENDS,
+                    onClick = { activeTab = MainTab.FRIENDS },
+                    icon = { Icon(Icons.Default.Group, contentDescription = "Amigos") },
+                    label = { Text("Amigos") },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = EmeraldDark,
+                        selectedTextColor = EmeraldDark,
+                        indicatorColor = Color(0xFFD1FAE5)
+                    )
+                )
             }
         }
     ) { padding ->
-        if (activeTab == MainTab.REFLECTIONS) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceSoft),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    shareProgressImage(context, streakDays, totalValidated)
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Compartilhar meu progresso",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+        when (activeTab) {
+            MainTab.FRIENDS -> {
+                FriendsTabContent(
+                    repo = friendsRepo,
+                    streakDays = streakDays,
+                    totalChapters = totalValidated,
+                    padding = padding
+                )
+            }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        exportLauncher.launch("bibliando_backup.json")
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Upload,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = EmeraldDark
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Exportar",
-                                        color = EmeraldDark,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        importLauncher.launch(arrayOf("application/json", "*/*"))
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Download,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = BadgeNavy
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Importar",
-                                        color = BadgeNavy,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp
-                                    )
-                                }
-                            }
-
-                            if (backupFeedback.isNotBlank()) {
-                                Text(
-                                    text = backupFeedback,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = EmeraldDark
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (allReflections.isEmpty()) {
+            MainTab.REFLECTIONS -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 48.dp, horizontal = 16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(CircleShape)
-                                        .background(SurfaceSoft),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.EditNote,
-                                        contentDescription = null,
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(32.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Text(
-                                    text = "Nenhuma reflexão ainda",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 17.sp,
-                                    color = BadgeNavy
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "Quando você validar um capítulo na aba Trilha, suas anotações vão aparecer aqui para você reler e compartilhar.",
-                                    fontSize = 14.sp,
-                                    color = Color(0xFF6B7280),
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    item {
-                        Text(
-                            text = "${allReflections.size} reflexão(ões) registrada(s)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF6B7280),
-                            modifier = Modifier.padding(bottom = 2.dp)
-                        )
-                    }
-                    items(allReflections) { item ->
-                        val theme = sectionThemeFor(item.book.section)
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = SurfaceSoft),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedReflection = item }
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                Button(
+                                    onClick = {
+                                        shareProgressImage(context, streakDays, totalValidated)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Compartilhar meu progresso",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(theme.primary)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "${item.book.name} ${item.chapter}",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp,
-                                            color = BadgeNavy
-                                        )
-                                    }
-                                    IconButton(
+                                    OutlinedButton(
                                         onClick = {
-                                            shareReflection(
-                                                context = context,
-                                                bookName = item.book.name,
-                                                chapter = item.chapter,
-                                                text = item.text
-                                            )
+                                            exportLauncher.launch("bibliando_backup.json")
                                         },
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Share,
-                                            contentDescription = "Compartilhar",
-                                            tint = theme.primary,
-                                            modifier = Modifier.size(18.dp)
+                                            imageVector = Icons.Default.Upload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = EmeraldDark
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Exportar",
+                                            color = EmeraldDark,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            importLauncher.launch(arrayOf("application/json", "*/*"))
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Download,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = BadgeNavy
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Importar",
+                                            color = BadgeNavy,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp
                                         )
                                     }
                                 }
-                                Text(
-                                    text = item.text,
-                                    fontSize = 14.sp,
-                                    color = Color(0xFF374151),
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                    lineHeight = 20.sp
-                                )
-                                Text(
-                                    text = "Toque para abrir e compartilhar",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = theme.dark
-                                )
+
+                                if (backupFeedback.isNotBlank()) {
+                                    Text(
+                                        text = backupFeedback,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = EmeraldDark
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (allReflections.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 48.dp, horizontal = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .background(SurfaceSoft),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.EditNote,
+                                            contentDescription = null,
+                                            tint = EmeraldPrimary,
+                                            modifier = Modifier.size(32.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Text(
+                                        text = "Nenhuma reflexão ainda",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 17.sp,
+                                        color = BadgeNavy
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Quando você validar um capítulo na aba Trilha, suas anotações vão aparecer aqui para você reler e compartilhar.",
+                                        fontSize = 14.sp,
+                                        color = Color(0xFF6B7280),
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        item {
+                            Text(
+                                text = "${allReflections.size} reflexão(ões) registrada(s)",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF6B7280),
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
+                        items(allReflections) { item ->
+                            val theme = sectionThemeFor(item.book.section)
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = SurfaceSoft),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedReflection = item }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(theme.primary)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "${item.book.name}${item.chapter}",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 16.sp,
+                                                color = BadgeNavy
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                shareReflection(
+                                                    context = context,
+                                                    bookName = item.book.name,
+                                                    chapter = item.chapter,
+                                                    text = item.text
+                                                )
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Share,
+                                                contentDescription = "Compartilhar",
+                                                tint = theme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = item.text,
+                                        fontSize = 14.sp,
+                                        color = Color(0xFF374151),
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 20.sp
+                                    )
+                                    Text(
+                                        text = "Toque para abrir e compartilhar",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = theme.dark
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = EmeraldPrimary),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(18.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "META DE HOJE",
-                                    color = Color(0xFFD1FAE5),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.8.sp
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = if (readToday) "Leitura validada hoje" else "Leia 1 capítulo hoje",
-                                    color = Color.White,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Toque em um livro da trilha para escolher o capítulo e registrar o que entendeu.",
-                                    color = Color(0xFFECFDF5),
-                                    fontSize = 13.sp
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.2f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(text = "✨", fontSize = 24.sp)
-                            }
-                        }
-                    }
-                }
 
-                item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceSoft),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+            MainTab.TRAIL -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = EmeraldPrimary),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Lembrete diário",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = BadgeNavy
-                                )
-                                Text(
-                                    text = if (reminderEnabled) {
-                                        "Ativo às ${ReminderScheduler.formatTime(reminderHour, reminderMinute)}"
-                                    } else {
-                                        "Desativado • padrão ${ReminderScheduler.formatTime(reminderHour, reminderMinute)}"
-                                    },
-                                    fontSize = 13.sp,
-                                    color = Color(0xFF4B5563)
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    TimePickerDialog(
-                                        context,
-                                        { _, hourOfDay, minute ->
-                                            reminderHour = hourOfDay
-                                            reminderMinute = minute
-                                            if (reminderEnabled) {
-                                                requestOrScheduleReminder()
-                                            } else {
-                                                ReminderScheduler.schedule(
-                                                    context,
-                                                    hourOfDay,
-                                                    minute,
-                                                    enabled = false
-                                                )
-                                            }
-                                        },
-                                        reminderHour,
-                                        reminderMinute,
-                                        true
-                                    ).show()
+                            Row(
+                                modifier = Modifier.padding(18.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "META DE HOJE",
+                                        color = Color(0xFFD1FAE5),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (readToday) "Leitura validada hoje" else "Leia 1 capítulo hoje",
+                                        color = Color.White,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Toque em um livro da trilha para escolher o capítulo e registrar o que entendeu.",
+                                        color = Color(0xFFECFDF5),
+                                        fontSize = 13.sp
+                                    )
                                 }
-                            ) {
-                                Text(
-                                    text = "Definir hora",
-                                    color = EmeraldDark,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            Switch(
-                                checked = reminderEnabled,
-                                onCheckedChange = { checked ->
-                                    if (checked) {
-                                        requestOrScheduleReminder()
-                                    } else {
-                                        reminderEnabled = false
-                                        ReminderScheduler.cancel(context)
-                                    }
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = EmeraldPrimary
-                                )
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(SurfaceSoft)
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Testament.entries.forEach { testament ->
-                            val isSelected = testament == selectedTestament
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSelected) Color.White else Color.Transparent)
-                                    .clickable { selectedTestament = testament }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "${testament.label} (${testament.totalChapters})",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    color = if (isSelected) EmeraldDark else Color(0xFF4B5563)
-                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(text = "✨", fontSize = 24.sp)
+                                }
                             }
                         }
                     }
-                }
 
-                items(sections.mapIndexed { idx, s -> idx to s }) { (sectionIndex, section) ->
-                    val sectionTheme = remember(section, sectionIndex) {
-                        sectionThemeFor(section, sectionIndex)
-                    }
-                    val sectionBooks = remember(selectedTestament, section) {
-                        BibleCatalog.booksFor(selectedTestament, section)
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item {
                         Card(
                             shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = sectionTheme.primary),
+                            colors = CardDefaults.cardColors(containerColor = SurfaceSoft),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "SEÇÃO",
-                                        color = sectionTheme.badgeText,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
+                                        text = "Lembrete diário",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = BadgeNavy
                                     )
                                     Text(
-                                        text = section,
-                                        color = Color.White,
-                                        fontSize = 19.sp,
-                                        fontWeight = FontWeight.Bold
+                                        text = if (reminderEnabled) {
+                                            "Ativo às ${ReminderScheduler.formatTime(reminderHour, reminderMinute)}"
+                                        } else {
+                                            "Desativado • padrão ${ReminderScheduler.formatTime(reminderHour, reminderMinute)}"
+                                        },
+                                        fontSize = 13.sp,
+                                        color = Color(0xFF4B5563)
                                     )
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color.White.copy(alpha = 0.22f)
+                                TextButton(
+                                    onClick = {
+                                        TimePickerDialog(
+                                            context,
+                                            { _, hourOfDay, minute ->
+                                                reminderHour = hourOfDay
+                                                reminderMinute = minute
+                                                if (reminderEnabled) {
+                                                    requestOrScheduleReminder()
+                                                } else {
+                                                    ReminderScheduler.schedule(
+                                                        context,
+                                                        hourOfDay,
+                                                        minute,
+                                                        enabled = false
+                                                    )
+                                                }
+                                            },
+                                            reminderHour,
+                                            reminderMinute,
+                                            true
+                                        ).show()
+                                    }
                                 ) {
                                     Text(
-                                        text = "${sectionBooks.size} livros",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        text = "Definir hora",
+                                        color = EmeraldDark,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                            }
-                        }
-
-                        sectionBooks.forEachIndexed { index, book ->
-                            val validatedCount = remember(book.id, refreshTick) {
-                                storage.validatedChaptersForBook(book.id, book.chapters).size
-                            }
-                            val horizontalOffset = when (index % 3) {
-                                0 -> 0.dp
-                                1 -> 36.dp
-                                else -> (-36).dp
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .offset(x = horizontalOffset)
-                                        .clickable { selectedBook = book }
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(84.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White)
-                                            .border(
-                                                width = 3.dp,
-                                                color = if (validatedCount > 0) sectionTheme.primary else Color(0xFFE5E7EB),
-                                                shape = CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(text = book.iconEmoji, fontSize = 34.sp)
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (validatedCount == book.chapters) sectionTheme.dark else BadgeNavy,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .offset(x = 8.dp, y = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = "$validatedCount/${book.chapters}",
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = book.name,
-                                    modifier = Modifier.offset(x = horizontalOffset),
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp,
-                                    color = BadgeNavy,
-                                    textAlign = TextAlign.Center
+                                Switch(
+                                    checked = reminderEnabled,
+                                    onCheckedChange = { checked ->
+                                        if (checked) {
+                                            requestOrScheduleReminder()
+                                        } else {
+                                            reminderEnabled = false
+                                            ReminderScheduler.cancel(context)
+                                        }
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = EmeraldPrimary
+                                    )
                                 )
                             }
                         }
+                    }
+
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SurfaceSoft)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Testament.entries.forEach { testament ->
+                                val isSelected = testament == selectedTestament
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSelected) Color.White else Color.Transparent)
+                                        .clickable { selectedTestament = testament }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${testament.label} (${testament.totalChapters})",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        color = if (isSelected) EmeraldDark else Color(0xFF4B5563)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    items(sections.mapIndexed { idx, s -> idx to s }) { (sectionIndex, section) ->
+                        val sectionTheme = remember(section, sectionIndex) {
+                            sectionThemeFor(section, sectionIndex)
+                        }
+                        val sectionBooks = remember(selectedTestament, section) {
+                            BibleCatalog.booksFor(selectedTestament, section)
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = sectionTheme.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "SEÇÃO",
+                                            color = sectionTheme.badgeText,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = section,
+                                            color = Color.White,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.White.copy(alpha = 0.22f)
+                                    ) {
+                                        Text(
+                                            text = "${sectionBooks.size} livros",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            sectionBooks.forEachIndexed { index, book ->
+                                val validatedCount = remember(book.id, refreshTick) {
+                                    storage.validatedChaptersForBook(book.id, book.chapters).size
+                                }
+                                val horizontalOffset = when (index % 3) {
+                                    0 -> 0.dp
+                                    1 -> 36.dp
+                                    else -> (-36).dp
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = horizontalOffset)
+                                            .clickable { selectedBook = book }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(84.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White)
+                                                .border(
+                                                    width = 3.dp,
+                                                    color = if (validatedCount > 0) sectionTheme.primary else Color(0xFFE5E7EB),
+                                                    shape = CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(text = book.iconEmoji, fontSize = 34.sp)
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (validatedCount == book.chapters) sectionTheme.dark else BadgeNavy,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .offset(x = 8.dp, y = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "$validatedCount/${book.chapters}",
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = book.name,
+                                        modifier = Modifier.offset(x = horizontalOffset),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        color = BadgeNavy,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FriendsTabContent(
+    repo: FriendsRepository,
+    streakDays: Int,
+    totalChapters: Int,
+    padding: PaddingValues
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val myCode = remember { repo.getOrCreateMyCode() }
+    var nickname by remember { mutableStateOf(repo.getMyNickname()) }
+    var friendCodeInput by remember { mutableStateOf("") }
+    var friends by remember { mutableStateOf<List<FriendProgress>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(false) }
+    var statusMsg by remember { mutableStateOf("") }
+
+    fun reloadFriends() {
+        scope.launch {
+            isLoading = true
+            runCatching { repo.fetchFriendsProgress() }
+                .onSuccess {
+                    friends = it
+                    statusMsg = ""
+                }
+                .onFailure {
+                    statusMsg = "Não foi possível atualizar agora."
+                }
+            isLoading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching {
+            repo.publishMySummary(streakDays, totalChapters)
+        }
+        reloadFriends()
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(padding),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = SurfaceSoft),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Seu código de amigo",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = BadgeNavy
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = myCode,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = EmeraldDark
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Código Bibliando", myCode))
+                                statusMsg = "Código copiado!"
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copiar")
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = nickname,
+                        onValueChange = { nickname = it },
+                        label = { Text("Seu apelido (visível para amigos)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                  )
+                    Button(
+                        onClick = {
+                            repo.setMyNickname(nickname)
+                            scope.launch {
+                                runCatching { repo.publishMySummary(streakDays, totalChapters) }
+                                    .onSuccess { statusMsg = "Apelido e resumo sincronizados." }
+                                    .onFailure { statusMsg = "Falha ao sincronizar." }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Salvar apelido e sincronizar")
+                    }
+                    Text(
+                        text = "Apenas apelido, constância, capítulos e leitura de hoje são compartilhados. Suas reflexões ficam privadas, fique de boas.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF4B5563)
+                    )
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(16.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = friendCodeInput,
+                            onValueChange = { friendCodeInput = it.uppercase() },
+                            label = { Text("Código do amigo (ex: BIB-1234)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val added = repo.addFriendCode(friendCodeInput)
+                                if (added != null) {
+                                    friendCodeInput = ""
+                                    reloadFriends()
+                                } else {
+                                    statusMsg = "Digite um código válido diferente do seu."
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = BadgeNavy),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Adicionar")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isLoading) "Atualizando... ;)" else statusMsg,
+                            fontSize = 12.sp,
+                            color = EmeraldDark
+                        )
+                        TextButton(onClick = { reloadFriends() }) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Atualizar")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (friends.isEmpty() && !isLoading) {
+            item {
+                Text(
+                    text = "Adicione o código BIB-XXXX de um amigo para acompanhar a constância diária.",
+                    fontSize = 13.sp,
+                    color = Color(0xFF6B7280),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp)
+                )
+            }
+        }
+
+        items(friends, key = { it.code }) { friend ->
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = SurfaceSoft),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = friend.displayName,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = BadgeNavy
+                        )
+                        Text(
+                            text = "${friend.code} • ${friend.streakDays} dias • ${friend.totalChapters} caps",
+                            fontSize = 12.sp,
+                            color = Color(0xFF4B5563)
+                        )
+                        Text(
+                            text = if (friend.readToday) "Leu hoje ✓" else "Pendente hoje",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (friend.readToday) EmeraldDark else Color(0xFFB45309)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            repo.removeFriendCode(friend.code)
+                            reloadFriends()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Remover amigo",
+                            tint = Color(0xFF6B7280)
+                        )
                     }
                 }
             }
