@@ -5,6 +5,14 @@ import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -37,10 +45,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +65,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -81,6 +92,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.time.LocalDate
 import kotlin.math.abs
 
@@ -167,6 +183,157 @@ private fun loadAllReflections(storage: ReadingStorage): List<SavedReflection> {
     return result
 }
 
+private fun exportBackupJson(context: Context, storage: ReadingStorage): String {
+    val root = JSONObject()
+    root.put("version", 1)
+    root.put("exportedAt", LocalDate.now().toString())
+
+    val entries = JSONArray()
+    loadAllReflections(storage).forEach { item ->
+        val obj = JSONObject()
+        obj.put("bookId", item.book.id)
+        obj.put("bookName", item.book.name)
+        obj.put("chapter", item.chapter)
+        obj.put("text", item.text)
+        entries.put(obj)
+    }
+    root.put("reflections", entries)
+
+    val prefs = context.getSharedPreferences("bibliando_readings_prefs", Context.MODE_PRIVATE)
+    val readDays = prefs.getStringSet("read_days", emptySet()) ?: emptySet()
+    val daysArray = JSONArray()
+    readDays.forEach { daysArray.put(it) }
+    root.put("readDays", daysArray)
+
+    return root.toString(2)
+}
+
+private fun importBackupJson(context: Context, storage: ReadingStorage, jsonString: String): Int {
+    val root = JSONObject(jsonString)
+    val reflections = root.optJSONArray("reflections") ?: JSONArray()
+    var count = 0
+
+    for (i in 0 until reflections.length()) {
+        val obj = reflections.optJSONObject(i) ?: continue
+        val bookId = obj.optString("bookId")
+        val chapter = obj.optInt("chapter", 0)
+        val text = obj.optString("text", "").trim()
+        if (bookId.isNotBlank() && chapter > 0 && text.isNotEmpty()) {
+            storage.validateChapter(bookId, chapter, text)
+            count++
+        }
+    }
+
+    val daysArray = root.optJSONArray("readDays")
+    if (daysArray != null) {
+        val prefs = context.getSharedPreferences("bibliando_readings_prefs", Context.MODE_PRIVATE)
+        val mergedDays = prefs.getStringSet("read_days", emptySet())
+            ?.toMutableSet()
+            ?: mutableSetOf()
+        for (i in 0 until daysArray.length()) {
+            val day = daysArray.optString(i)
+            if (day.isNotBlank()) mergedDays.add(day)
+        }
+        prefs.edit().putStringSet("read_days", mergedDays).apply()
+        StreakWidgetProvider.refreshAll(context)
+    }
+
+    return count
+}
+
+private fun shareProgressImage(context: Context, streakDays: Int, totalChapters: Int) {
+    val width = 1080
+    val height = 1080
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    // Fundo verde esmeralda
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#0E9F6E")
+    }
+    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+
+    // Card branco central
+    val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+    }
+    val cardRect = RectF(80f, 90f, width - 80f, height - 90f)
+    canvas.drawRoundRect(cardRect, 56f, 56f, cardPaint)
+
+    // Título superior
+    val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#057A55")
+        textSize = 42f
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    canvas.drawText("MEU PROGRESSO NO BIBLIANDO", width / 2f, 210f, badgePaint)
+
+    // Linha divisória suave
+    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#E5E7EB")
+        strokeWidth = 3f
+    }
+    canvas.drawLine(180f, 260f, width - 180f, 260f, linePaint)
+
+    // Número de dias de constância
+    val bigNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#111827")
+        textSize = 128f
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#4B5563")
+        textSize = 44f
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+    }
+
+    canvas.drawText("$streakDays", width / 2f, 430f, bigNumberPaint)
+    val streakLabel = if (streakDays == 1) "dia de constância" else "dias de constância"
+    canvas.drawText(streakLabel, width / 2f, 495f, labelPaint)
+
+    // Número de capítulos lidos
+    canvas.drawText("$totalChapters", width / 2f, 675f, bigNumberPaint)
+    val chapterLabel = if (totalChapters == 1) "capítulo lido" else "capítulos lidos"
+    canvas.drawText(chapterLabel, width / 2f, 740f, labelPaint)
+
+    // Ícone do livro embaixo
+    val iconBitmap = BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
+    if (iconBitmap != null) {
+        val iconSize = 140
+        val left = (width - iconSize) / 2
+        val top = 805
+        val destRect = Rect(left, top, left + iconSize, top + iconSize)
+        canvas.drawBitmap(iconBitmap, null, destRect, Paint(Paint.ANTI_ALIAS_FLAG))
+    }
+
+    // Salva em cache e compartilha via FileProvider
+    val sharedDir = File(context.cacheDir, "shared").apply { mkdirs() }
+    val imageFile = File(sharedDir, "progresso_bibliando.png")
+    FileOutputStream(imageFile).use { out ->
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+    }
+
+    val uri: Uri = FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        imageFile
+    )
+
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(
+            Intent.EXTRA_TEXT,
+            "Meu progresso no Bibliando: $streakDays $streakLabel e $totalChapters $chapterLabel!"
+        )
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(shareIntent, "Compartilhar meu progresso"))
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -204,6 +371,7 @@ fun BibliandoApp() {
     var selectedTestament by remember { mutableStateOf(Testament.OLD) }
     var selectedBook by remember { mutableStateOf<BibleBook?>(null) }
     var selectedReflection by remember { mutableStateOf<SavedReflection?>(null) }
+    var backupFeedback by remember { mutableStateOf("") }
     var streakDays by remember { mutableIntStateOf(storage.streakDays()) }
     var totalValidated by remember { mutableIntStateOf(storage.totalValidatedChapters()) }
     var readToday by remember { mutableStateOf(storage.readToday()) }
@@ -212,6 +380,44 @@ fun BibliandoApp() {
     var reminderEnabled by remember { mutableStateOf(ReminderScheduler.isEnabled(context)) }
     var reminderHour by remember { mutableIntStateOf(ReminderScheduler.getHour(context)) }
     var reminderMinute by remember { mutableIntStateOf(ReminderScheduler.getMinute(context)) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val json = exportBackupJson(context, storage)
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                backupFeedback = "Backup exportado com sucesso!"
+            }.onFailure {
+                backupFeedback = "Erro ao exportar backup."
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val content = context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                } ?: ""
+                importBackupJson(context, storage, content)
+            }.onSuccess { count ->
+                streakDays = storage.streakDays()
+                totalValidated = storage.totalValidatedChapters()
+                readToday = storage.readToday()
+                refreshTick++
+                backupFeedback = "$count reflexão(ões) importada(s) com sucesso!"
+            }.onFailure {
+                backupFeedback = "Arquivo de backup inválido."
+            }
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -456,53 +662,144 @@ fun BibliandoApp() {
         }
     ) { padding ->
         if (activeTab == MainTab.REFLECTIONS) {
-            if (allReflections.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(SurfaceSoft),
-                            contentAlignment = Alignment.Center
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = SurfaceSoft),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.EditNote,
-                                contentDescription = null,
-                                tint = EmeraldPrimary,
-                                modifier = Modifier.size(32.dp)
-                            )
+                            Button(
+                                onClick = {
+                                    shareProgressImage(context, streakDays, totalValidated)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Compartilhar meu progresso",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        exportLauncher.launch("bibliando_backup.json")
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Upload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = EmeraldDark
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Exportar",
+                                        color = EmeraldDark,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        importLauncher.launch(arrayOf("application/json", "*/*"))
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = BadgeNavy
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Importar",
+                                        color = BadgeNavy,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+
+                            if (backupFeedback.isNotBlank()) {
+                                Text(
+                                    text = backupFeedback,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = EmeraldDark
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "Nenhuma reflexão ainda",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            color = BadgeNavy
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Quando você validar um capítulo na aba Trilha, suas anotações vão aparecer aqui para você reler e compartilhar.",
-                            fontSize = 14.sp,
-                            color = Color(0xFF6B7280),
-                            textAlign = TextAlign.Center
-                        )
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+
+                if (allReflections.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp, horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(CircleShape)
+                                        .background(SurfaceSoft),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.EditNote,
+                                        contentDescription = null,
+                                        tint = EmeraldPrimary,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = "Nenhuma reflexão ainda",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp,
+                                    color = BadgeNavy
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Quando você validar um capítulo na aba Trilha, suas anotações vão aparecer aqui para você reler e compartilhar.",
+                                    fontSize = 14.sp,
+                                    color = Color(0xFF6B7280),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
                     item {
                         Text(
                             text = "${allReflections.size} reflexão(ões) registrada(s)",
